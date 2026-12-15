@@ -1,0 +1,243 @@
+#!/bin/bash
+# Switches a KDE Plasma 6 desktop between the Workbench 3.1 look and the look
+# you had before ("classic"). Each look remembers its own panels, widgets and
+# wallpaper.
+#
+#   workbench-switch              toggle
+#   workbench-switch workbench    go to the Workbench look
+#   workbench-switch classic      go to the previous look
+#   WB_DRY=1 workbench-switch ... only print what would be done
+#
+# SAFETY RULE: a switch never ADDS a global-menu widget. Removing a global
+# menu and adding it again inside one login session crashes every running GTK
+# program (its appmenu-gtk-module is unloaded from them and then called
+# again). strip-global-menu.py enforces this on every layout that is restored.
+set -u
+W="${WORKBENCH_LOOK_DIR:-$HOME/.local/share/workbench-look}"
+CFG="${XDG_CONFIG_HOME:-$HOME/.config}"
+FONT_FAMILY="Topaz Unicode KS13"
+FONT="$FONT_FAMILY,12,-1,5,400,0,0,0,0,0,0,0,0,0,0,1"
+CURSOR_THEME="${WB_CURSOR:-Amiga-Classic-Red}"
+APPLETS=plasma-org.kde.plasma.desktop-appletsrc
+DECO_KEYS="library theme ButtonsOnLeft ButtonsOnRight BorderSizeAuto BorderSize"
+DRY="${WB_DRY:-}"
+
+rd() { kreadconfig6 --file "$1" --group "$2" --key "$3" --default "${4:-}"; }
+
+# Remember the look in use before the first switch, so "classic" can return to it.
+record_originals() {
+    mkdir -p "$W"
+    {
+        printf 'COLORS=%q\n' "$(rd kdeglobals General ColorScheme BreezeLight)"
+        printf 'PLASMA=%q\n' "$(rd plasmarc Theme name default)"
+        printf 'ICONS=%q\n' "$(rd kdeglobals Icons Theme breeze)"
+        printf 'CURSOR=%q\n' "$(rd kcminputrc Mouse cursorTheme breeze_cursors)"
+        for k in $DECO_KEYS; do
+            printf 'DECO_%s=%q\n' "$k" "$(rd kwinrc org.kde.kdecoration2 "$k")"
+        done
+        printf 'FONT_activeFont=%q\n' "$(rd kdeglobals WM activeFont)"
+        printf 'FONT_menuFont=%q\n' "$(rd kdeglobals General menuFont)"
+        printf 'FONT_toolBarFont=%q\n' "$(rd kdeglobals General toolBarFont)"
+    } > "$W/originals"
+}
+
+if [ "$(rd kdeglobals General ColorScheme)" = "Workbench31" ]; then
+    CUR=workbench
+else
+    CUR=classic
+fi
+
+if [ "${1:-}" = "--record-originals" ]; then
+    if [ -f "$W/originals" ]; then
+        echo "previous look already recorded"
+    elif [ "$CUR" = workbench ]; then
+        echo "the Workbench look is already active; cannot record a previous look" >&2
+    else
+        record_originals && echo "previous look recorded"
+    fi
+    exit 0
+fi
+
+# Run detached: the desktop icon starts us from the panel process, which we
+# are about to restart.
+if [ -z "$DRY" ] && [ -z "${WB_DETACHED:-}" ]; then
+    mkdir -p "$W"
+    WB_DETACHED=1 setsid -f "$0" "$@" >>"$W/switch.log" 2>&1 </dev/null
+    exit 0
+fi
+
+run() { if [ -n "$DRY" ]; then echo "would run: $*"; else "$@"; fi; }
+kwc() { run kwriteconfig6 --file "$1" --group "$2" --key "$3" "${@:4}"; }
+# write a recorded value back, or remove the key if it was not set before
+restore_key() { if [ -n "$4" ]; then kwc "$1" "$2" "$3" "$4"; else kwc "$1" "$2" "$3" --delete; fi; }
+say() {
+    echo "$(date '+%F %T') $*"
+    [ -n "$DRY" ] || (kdialog --title "Workbench look" --passivepopup "$*" 6 >/dev/null 2>&1 &)
+}
+
+# plasma-changeicons lives in a distribution-specific libexec folder
+find_tool() {
+    local d
+    for d in /usr/lib/*/libexec /usr/libexec /usr/lib64/libexec /usr/lib/libexec; do
+        [ -x "$d/$1" ] && { echo "$d/$1"; return 0; }
+    done
+    command -v "$1"
+}
+set_icons() {
+    local tool; tool="$(find_tool plasma-changeicons)"
+    if [ -n "$tool" ]; then
+        run "$tool" "$1"
+    else
+        kwc kdeglobals Icons Theme "$1"     # takes effect at next login
+    fi
+}
+
+# Finds the optional Amiga pointer theme; links it into ~/.icons when it was
+# unpacked one folder too deep (as downloads from the KDE Store often are).
+find_cursor() {
+    local base d
+    for base in "$HOME/.icons" "$HOME/.local/share/icons" /usr/share/icons; do
+        [ -d "$base/$CURSOR_THEME/cursors" ] && return 0
+    done
+    d="$(find "$HOME/.icons" "$HOME/.local/share/icons" -maxdepth 3 -type d \
+            -path "*/$CURSOR_THEME/cursors" 2>/dev/null | head -1)"
+    [ -n "$d" ] || return 1
+    run mkdir -p "$HOME/.icons"
+    run ln -s "$(dirname "$d")" "$HOME/.icons/$CURSOR_THEME"
+}
+
+shell_stop() {
+    if systemctl --user is-active --quiet plasma-plasmashell.service 2>/dev/null; then
+        run systemctl --user stop plasma-plasmashell.service
+    else
+        run kquitapp6 plasmashell
+        local i
+        for i in $(seq 1 20); do pgrep -x plasmashell >/dev/null || break; sleep 0.5; done
+    fi
+}
+shell_start() {
+    pgrep -x plasmashell >/dev/null && return 0
+    if systemctl --user cat plasma-plasmashell.service >/dev/null 2>&1; then
+        systemctl --user start plasma-plasmashell.service
+    else
+        (kstart plasmashell >/dev/null 2>&1 &)
+    fi
+}
+
+exec 9>"$W/.lock"
+flock -n 9 || { echo "a switch is already running"; exit 1; }
+
+case "${1:-toggle}" in
+    workbench|classic) TARGET=$1 ;;
+    toggle) [ "$CUR" = workbench ] && TARGET=classic || TARGET=workbench ;;
+    *) echo "usage: workbench-switch [workbench|classic|toggle]" >&2; exit 2 ;;
+esac
+if [ "$CUR" = "$TARGET" ]; then
+    say "Already using the $TARGET look."
+    exit 0
+fi
+echo "$(date '+%F %T') switching $CUR -> $TARGET"
+if [ ! -f "$W/originals" ] && [ "$CUR" = classic ] && [ -z "$DRY" ]; then
+    record_originals
+fi
+
+apply_look() {
+    local k v
+    if [ "$1" = workbench ]; then
+        [ -f "$HOME/.local/share/color-schemes/Workbench31.colors" ] || run python3 "$W/build.py"
+        run plasma-apply-colorscheme Workbench31
+        run plasma-apply-desktoptheme Workbench
+        set_icons Workbench
+        find_cursor && run plasma-apply-cursortheme "$CURSOR_THEME"
+        # window frames: close on the left, zoom and depth on the right
+        kwc kwinrc org.kde.kdecoration2 library org.kde.kwin.aurorae
+        kwc kwinrc org.kde.kdecoration2 theme __aurorae__svg__Workbench31
+        kwc kwinrc org.kde.kdecoration2 ButtonsOnLeft X
+        kwc kwinrc org.kde.kdecoration2 ButtonsOnRight AI
+        kwc kwinrc org.kde.kdecoration2 BorderSizeAuto false
+        kwc kwinrc org.kde.kdecoration2 BorderSize Normal
+        # Topaz for window titles, menus and toolbars (when the font is installed)
+        if fc-list 2>/dev/null | grep -q "$FONT_FAMILY"; then
+            kwc kdeglobals WM activeFont "$FONT"
+            kwc kdeglobals General menuFont "$FONT"
+            kwc kdeglobals General toolBarFont "$FONT"
+        fi
+    else
+        # Plasma's defaults, unless a previous look was recorded
+        COLORS=BreezeLight PLASMA=default ICONS=breeze CURSOR=breeze_cursors
+        for k in $DECO_KEYS; do printf -v "DECO_$k" '%s' ""; done
+        FONT_activeFont="" FONT_menuFont="" FONT_toolBarFont=""
+        [ -f "$W/originals" ] && . "$W/originals"
+        run plasma-apply-colorscheme "$COLORS"
+        run plasma-apply-desktoptheme "$PLASMA"
+        set_icons "$ICONS"
+        run plasma-apply-cursortheme "$CURSOR"
+        for k in $DECO_KEYS; do
+            v="DECO_$k"
+            restore_key kwinrc org.kde.kdecoration2 "$k" "${!v}"
+        done
+        restore_key kdeglobals WM activeFont "$FONT_activeFont"
+        restore_key kdeglobals General menuFont "$FONT_menuFont"
+        restore_key kdeglobals General toolBarFont "$FONT_toolBarFont"
+    fi
+    run qdbus6 org.kde.KWin /KWin reconfigure
+    run dbus-send --session --type=signal /KGlobalSettings \
+        org.kde.KGlobalSettings.notifyChange int32:1 int32:0
+}
+
+swap_layout() {
+    local from=$1 to=$2 f i
+    # whatever happens below, the panel process is started again on exit
+    [ -n "$DRY" ] || trap shell_start EXIT
+    # the panel process writes its files on exit, so stop it before copying
+    shell_stop
+    run mkdir -p "$W/layouts/$from"
+    for f in "$APPLETS" plasmashellrc; do
+        [ -f "$CFG/$f" ] && run cp -p "$CFG/$f" "$W/layouts/$from/$f"
+    done
+    if [ -f "$W/layouts/$to/$APPLETS" ]; then
+        # restore the other look's panels and wallpaper, minus any global menu
+        run python3 "$W/strip-global-menu.py" "$W/layouts/$to/$APPLETS" "$CFG/$APPLETS"
+        [ -f "$W/layouts/$to/plasmashellrc" ] && run cp -p "$W/layouts/$to/plasmashellrc" "$CFG/plasmashellrc"
+        run shell_start
+    else
+        run shell_start
+        if [ "$to" = workbench ]; then
+            # first time ever: build the screen bar and grey backdrop
+            if [ -z "$DRY" ]; then
+                for i in $(seq 1 40); do
+                    qdbus6 org.kde.plasmashell /PlasmaShell >/dev/null 2>&1 && break
+                    sleep 0.5
+                done
+            fi
+            run qdbus6 org.kde.plasmashell /PlasmaShell \
+                org.kde.PlasmaShell.evaluateScript "$(cat "$W/layout.js")"
+        fi
+    fi
+}
+
+desktop_icons() {
+    local desk f; desk="$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")"
+    [ -d "$desk" ] || return 0
+    if [ "$1" = workbench ]; then
+        if [ ! -e "$desk/Home.desktop" ]; then
+            run sh -c "printf '[Desktop Entry]\nType=Link\nName=Home\nIcon=user-home\nURL=file://%s\n' '$HOME' > '$desk/Home.desktop'; echo '$desk/Home.desktop' >> '$W/created-files'"
+        fi
+        if [ ! -e "$desk/Trashcan.desktop" ]; then
+            run sh -c "printf '[Desktop Entry]\nType=Link\nName=Trashcan\nIcon=user-trash-full\nEmptyIcon=user-trash\nURL=trash:/\n' > '$desk/Trashcan.desktop'; echo '$desk/Trashcan.desktop' >> '$W/created-files'"
+        fi
+    elif [ -f "$W/created-files" ]; then
+        while read -r f; do [ -n "$f" ] && run rm -f "$f"; done < "$W/created-files"
+        run rm -f "$W/created-files"
+    fi
+}
+
+apply_look "$TARGET"
+swap_layout "$CUR" "$TARGET"
+desktop_icons "$TARGET"
+[ -n "$DRY" ] || sleep 2
+if [ "$TARGET" = workbench ]; then
+    say "Workbench look is on."
+else
+    say "Classic look is on."
+fi
