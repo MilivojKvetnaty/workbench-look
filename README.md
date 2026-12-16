@@ -9,7 +9,8 @@ panel, system tray, network, Wayland and all your programs work as before.
 ## What you get
 
 - **Window frames:** blue title bar on the active window, grey on the others,
-  close gadget on the left, zoom and depth gadgets on the right, bevelled borders.
+  close gadget on the left, zoom and depth gadgets on the right, bevelled borders
+  and the size gadget in the bottom-right corner.
 - **Colours:** the grey, black, white and blue Workbench palette for all Qt/KDE programs.
 - **Screen bar:** a thin white bar across the top that reads, for example,
   `Workbench Screen   729,116,672 graphics mem      11,423,408,128 other mem`,
@@ -78,6 +79,11 @@ Switch back to your classic look first, then:
   global menu yourself, it is left out the next time that layout is restored.
 - **The depth gadget minimizes.** KWin has no "send to back" button, so the
   rightmost gadget minimizes the window instead.
+- **Thick borders.** The size gadget lives in the bottom border, so that border
+  is 10 pixels and the sides are 8. KDE ties border thickness to its "window
+  border size" setting, which the switch sets to *Very Large* while the
+  Workbench look is on and puts back afterwards. A maximized window has no
+  borders and so no size gadget.
 - **Memory readout.** Both figures are in bytes. "graphics mem" is shared
   memory plus dedicated video memory on cards that report it through
   `mem_info_vram_used` (AMD). Integrated graphics has no memory of its own; its

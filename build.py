@@ -44,13 +44,44 @@ def write(path, text):
 
 
 # ---------------------------------------------------------------- frames
-TITLE_H, BORDER, CW, CH = 22, 4, 40, 20
+# BORDER is the visible left/right border, BOTTOM the visible bottom border.
+# The bottom border is tall enough to hold the size gadget, which is SIZE_W
+# wide.  KWin draws the frame picture under the whole window and the window
+# contents cover everything but the borders, so the right-hand pieces of the
+# picture are SIZE_W wide (that makes the bottom-right corner piece the size
+# of the gadget) while only their outer BORDER pixels ever show.
+# Aurorae clamps the theme's borders to a range set by KWin's BorderSize
+# (Normal 4-6, Large 6-8, VeryLarge 8-12), so workbench-switch sets
+# BorderSize=VeryLarge; BORDER and BOTTOM must stay within 8-12.
+TITLE_H, BORDER, BOTTOM, SIZE_W, CW, CH = 22, 8, 10, 18, 40, 20
+
+
+def size_gadget(fill):
+    """Bottom-right corner piece: the Workbench size gadget, SIZE_W x BOTTOM."""
+    w, h = SIZE_W, BOTTOM
+    parts = [(0, 0, 1, h, K),            # shadow that ends the bottom border
+             (1, 0, w - 2, 1, W),        # top highlight
+             (1, 0, 1, h - 1, W),        # left highlight
+             (w - 1, 0, 1, h, K),        # window's right edge
+             (0, h - 1, w, 1, K)]        # window's bottom edge
+    # the glyph: a white wedge with a black outline, pointing at the corner
+    n = h - 5                            # number of steps
+    x0, y0 = 2 + (w - 2 - 2 * n) // 2, 2
+    for r in range(n):
+        left = 2 * (n - 1 - r)
+        parts.append((x0 + left, y0 + r, 2, 1, K))
+        if r:
+            parts.append((x0 + left + 2, y0 + r, 2 * n - 3 - left, 1, W))
+        parts.append((x0 + 2 * n - 1, y0 + r, 1, 1, K))
+    parts.append((x0, y0 + n, 2 * n, 1, K))
+    return parts
 
 
 def frame(prefix, ox, oy, fill):
-    L = R = BT = BORDER
+    L, R, BT = BORDER, SIZE_W, BOTTOM
     T = TITLE_H
     p = prefix
+    inner = R - BORDER          # where the visible part of the right border starts
     return [
         group(f"{p}-topleft", ox, oy, L, T, fill,
               [(0, 0, L, 1, W), (0, 0, 1, T, W), (1, T - 1, L - 1, 1, K)]),
@@ -62,23 +93,23 @@ def frame(prefix, ox, oy, fill):
               [(0, 0, 1, CH, W), (L - 1, 0, 1, CH, K)]),
         group(f"{p}-center", ox + L, oy + T, CW, CH, fill),
         group(f"{p}-right", ox + L + CW, oy + T, R, CH, fill,
-              [(0, 0, 1, CH, W), (R - 1, 0, 1, CH, K)]),
+              [(inner, 0, 1, CH, W), (R - 1, 0, 1, CH, K)]),
         group(f"{p}-bottomleft", ox, oy + T + CH, L, BT, fill,
               [(0, 0, 1, BT, W), (L - 1, 0, 1, 1, W), (0, BT - 1, L, 1, K)]),
         group(f"{p}-bottom", ox + L, oy + T + CH, CW, BT, fill,
               [(0, 0, CW, 1, W), (0, BT - 1, CW, 1, K)]),
         group(f"{p}-bottomright", ox + L + CW, oy + T + CH, R, BT, fill,
-              [(0, 0, 1, 1, W), (R - 1, 0, 1, BT, K), (0, BT - 1, R, 1, K)]),
+              size_gadget(fill)),
     ]
 
 
 def decoration_svg():
-    body = frame("decoration", 0, 0, B) + frame("decoration-inactive", 60, 0, G)
+    body = frame("decoration", 0, 0, B) + frame("decoration-inactive", 80, 0, G)
     for name, x, fill in (("decoration-maximized", 0, B),
-                          ("decoration-maximized-inactive", 60, G)):
+                          ("decoration-maximized-inactive", 80, G)):
         body.append(group(f"{name}-center", x, 60, CW, TITLE_H, fill,
                           [(0, 0, CW, 1, W), (0, TITLE_H - 1, CW, 1, K)]))
-    return svg(120, 90, body)
+    return svg(160, 90, body)
 
 
 def glyph_close(w, h, fill):
@@ -128,7 +159,7 @@ Shadow=false
 [Layout]
 BorderLeft={BORDER}
 BorderRight={BORDER}
-BorderBottom={BORDER}
+BorderBottom={BOTTOM}
 TitleEdgeTop=0
 TitleEdgeBottom=0
 TitleEdgeLeft=0

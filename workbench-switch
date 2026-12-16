@@ -155,7 +155,7 @@ apply_look() {
         kwc kwinrc org.kde.kdecoration2 ButtonsOnLeft X
         kwc kwinrc org.kde.kdecoration2 ButtonsOnRight AI
         kwc kwinrc org.kde.kdecoration2 BorderSizeAuto false
-        kwc kwinrc org.kde.kdecoration2 BorderSize Normal
+        kwc kwinrc org.kde.kdecoration2 BorderSize VeryLarge
         # Topaz for window titles, menus and toolbars (when the font is installed)
         if fc-list 2>/dev/null | grep -q "$FONT_FAMILY"; then
             kwc kdeglobals WM activeFont "$FONT"
