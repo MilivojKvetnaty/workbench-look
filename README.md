@@ -36,8 +36,13 @@ panel, system tray, network, Wayland and all your programs work as before.
 ## Install
 
 ```bash
+git clone https://github.com/MilivojKvetnaty/workbench-look.git
+cd workbench-look
 ./install.sh
 ```
+
+No git? Use **Code → Download ZIP** on the GitHub page, unpack it, and run
+`./install.sh` in the unpacked folder.
 
 Installing does not change how your desktop looks. It puts the pieces into your
 home folder and a **Switch Look** icon on your desktop and in the application
