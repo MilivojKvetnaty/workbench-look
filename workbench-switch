@@ -1,11 +1,13 @@
 #!/bin/bash
-# Switches a KDE Plasma 6 desktop between the Workbench 3.1 look and the look
-# you had before ("classic"). Each look remembers its own panels, widgets and
-# wallpaper.
+# Switches a KDE Plasma 6 desktop between retro looks and the look you had
+# before ("classic"). Each look remembers its own panels, widgets and wallpaper.
 #
-#   workbench-switch              toggle
-#   workbench-switch workbench    go to the Workbench look
-#   workbench-switch classic      go to the previous look
+#   workbench-switch              ask which look (a small dialog)
+#   workbench-switch workbench    Amiga Workbench 3.1
+#   workbench-switch irix         Silicon Graphics IRIX (4Dwm, Indigo Magic)
+#   workbench-switch classic      the look you had before
+#   workbench-switch next         classic -> workbench -> irix -> classic
+#   workbench-switch toggle       classic <-> workbench (as in version 1)
 #   WB_DRY=1 workbench-switch ... only print what would be done
 #
 # SAFETY RULE: a switch never ADDS a global-menu widget. Removing a global
@@ -15,17 +17,37 @@
 set -u
 W="${WORKBENCH_LOOK_DIR:-$HOME/.local/share/workbench-look}"
 CFG="${XDG_CONFIG_HOME:-$HOME/.config}"
-FONT_FAMILY="Topaz Unicode KS13"
-FONT="$FONT_FAMILY,12,-1,5,400,0,0,0,0,0,0,0,0,0,0,1"
-CURSOR_THEME="${WB_CURSOR:-Amiga-Classic-Red}"
+SHARE="$HOME/.local/share"
 APPLETS=plasma-org.kde.plasma.desktop-appletsrc
-DECO_KEYS="library theme ButtonsOnLeft ButtonsOnRight BorderSizeAuto BorderSize"
+DECO_KEYS="library theme ButtonsOnLeft ButtonsOnRight BorderSizeAuto BorderSize CloseOnDoubleClickOnMenu"
+FONT_KEYS="WM:activeFont General:menuFont General:toolBarFont"
 DRY="${WB_DRY:-}"
+
+# --- the looks ---------------------------------------------------------------
+# Workbench
+WB_FONT_FAMILY="Topaz Unicode KS13"
+WB_FONT="$WB_FONT_FAMILY,12,-1,5,400,0,0,0,0,0,0,0,0,0,0,1"
+WB_CURSOR_THEME="${WB_CURSOR:-Amiga-Classic-Red}"
+# IRIX: titles and menus in bold oblique Helvetica (or its free twin)
+IRIX_FONT_FAMILIES="Helvetica|Nimbus Sans|Liberation Sans|DejaVu Sans"
+# IRIX_MENU_BUTTON=real gives the true 4Dwm behaviour for the top-left button
+# (click: window menu, double click: close) but KDE then shows the program's
+# icon there instead of the Motif bar. The default keeps the bar; it closes.
+IRIX_MENU_BUTTON="${IRIX_MENU_BUTTON:-bar}"
 
 rd() { kreadconfig6 --file "$1" --group "$2" --key "$3" --default "${4:-}"; }
 
+look_title() {
+    case "$1" in
+        workbench) echo "Amiga Workbench 3.1" ;;
+        irix) echo "Silicon Graphics IRIX" ;;
+        *) echo "Classic (the look you had before)" ;;
+    esac
+}
+
 # Remember the look in use before the first switch, so "classic" can return to it.
 record_originals() {
+    local k
     mkdir -p "$W"
     {
         printf 'COLORS=%q\n' "$(rd kdeglobals General ColorScheme BreezeLight)"
@@ -35,23 +57,23 @@ record_originals() {
         for k in $DECO_KEYS; do
             printf 'DECO_%s=%q\n' "$k" "$(rd kwinrc org.kde.kdecoration2 "$k")"
         done
-        printf 'FONT_activeFont=%q\n' "$(rd kdeglobals WM activeFont)"
-        printf 'FONT_menuFont=%q\n' "$(rd kdeglobals General menuFont)"
-        printf 'FONT_toolBarFont=%q\n' "$(rd kdeglobals General toolBarFont)"
+        for k in $FONT_KEYS; do
+            printf 'FONT_%s=%q\n' "${k#*:}" "$(rd kdeglobals "${k%:*}" "${k#*:}")"
+        done
     } > "$W/originals"
 }
 
-if [ "$(rd kdeglobals General ColorScheme)" = "Workbench31" ]; then
-    CUR=workbench
-else
-    CUR=classic
-fi
+case "$(rd kdeglobals General ColorScheme)" in
+    Workbench31) CUR=workbench ;;
+    IrixIndigoMagic) CUR=irix ;;
+    *) CUR=classic ;;
+esac
 
 if [ "${1:-}" = "--record-originals" ]; then
     if [ -f "$W/originals" ]; then
         echo "previous look already recorded"
-    elif [ "$CUR" = workbench ]; then
-        echo "the Workbench look is already active; cannot record a previous look" >&2
+    elif [ "$CUR" != classic ]; then
+        echo "a retro look is already active; cannot record a previous look" >&2
     else
         record_originals && echo "previous look recorded"
     fi
@@ -72,7 +94,7 @@ kwc() { run kwriteconfig6 --file "$1" --group "$2" --key "$3" "${@:4}"; }
 restore_key() { if [ -n "$4" ]; then kwc "$1" "$2" "$3" "$4"; else kwc "$1" "$2" "$3" --delete; fi; }
 say() {
     echo "$(date '+%F %T') $*"
-    [ -n "$DRY" ] || (kdialog --title "Workbench look" --passivepopup "$*" 6 >/dev/null 2>&1 &)
+    [ -n "$DRY" ] || (kdialog --title "Switch Look" --passivepopup "$*" 6 >/dev/null 2>&1 &)
 }
 
 # plasma-changeicons lives in a distribution-specific libexec folder
@@ -92,18 +114,32 @@ set_icons() {
     fi
 }
 
-# Finds the optional Amiga pointer theme; links it into ~/.icons when it was
-# unpacked one folder too deep (as downloads from the KDE Store often are).
+# Finds a pointer theme by name; links it into ~/.icons when it was unpacked
+# one folder too deep (as downloads from the KDE Store often are).
 find_cursor() {
     local base d
-    for base in "$HOME/.icons" "$HOME/.local/share/icons" /usr/share/icons; do
-        [ -d "$base/$CURSOR_THEME/cursors" ] && return 0
+    for base in "$HOME/.icons" "$SHARE/icons" /usr/share/icons; do
+        [ -d "$base/$1/cursors" ] && return 0
     done
-    d="$(find "$HOME/.icons" "$HOME/.local/share/icons" -maxdepth 3 -type d \
-            -path "*/$CURSOR_THEME/cursors" 2>/dev/null | head -1)"
+    d="$(find "$HOME/.icons" "$SHARE/icons" -maxdepth 3 -type d \
+            -path "*/$1/cursors" 2>/dev/null | head -1)"
     [ -n "$d" ] || return 1
     run mkdir -p "$HOME/.icons"
-    run ln -s "$(dirname "$d")" "$HOME/.icons/$CURSOR_THEME"
+    run ln -s "$(dirname "$d")" "$HOME/.icons/$1"
+}
+
+# First installed family from a |-separated list
+first_font() {
+    local f list
+    list="$(fc-list : family 2>/dev/null)"
+    while IFS= read -r -d '|' f; do
+        printf '%s\n' "$list" | grep -q -x -F -e "$f" && { echo "$f"; return 0; }
+    done <<< "$1|"
+    return 1
+}
+set_fonts() {  # the same font for window titles, menus and toolbars
+    local k
+    for k in $FONT_KEYS; do kwc kdeglobals "${k%:*}" "${k#*:}" "$1"; done
 }
 
 shell_stop() {
@@ -127,13 +163,30 @@ shell_start() {
 exec 9>"$W/.lock"
 flock -n 9 || { echo "a switch is already running"; exit 1; }
 
-case "${1:-toggle}" in
-    workbench|classic) TARGET=$1 ;;
-    toggle) [ "$CUR" = workbench ] && TARGET=classic || TARGET=workbench ;;
-    *) echo "usage: workbench-switch [workbench|classic|toggle]" >&2; exit 2 ;;
+next_look() {
+    case "$CUR" in classic) echo workbench ;; workbench) echo irix ;; *) echo classic ;; esac
+}
+choose_look() {
+    local l args=()
+    if [ -n "$DRY" ] || ! command -v kdialog >/dev/null 2>&1; then
+        next_look; return 0
+    fi
+    for l in workbench irix classic; do
+        args+=("$l" "$(look_title "$l")" "$([ "$l" = "$CUR" ] && echo on || echo off)")
+    done
+    kdialog --title "Switch Look" --radiolist "Which look would you like?" "${args[@]}"
+}
+
+case "${1:-choose}" in
+    workbench|irix|classic) TARGET=$1 ;;
+    toggle) [ "$CUR" = classic ] && TARGET=workbench || TARGET=classic ;;
+    next) TARGET="$(next_look)" ;;
+    choose) TARGET="$(choose_look)" || exit 0
+            case "$TARGET" in workbench|irix|classic) ;; *) exit 0 ;; esac ;;
+    *) echo "usage: workbench-switch [workbench|irix|classic|next|toggle]" >&2; exit 2 ;;
 esac
 if [ "$CUR" = "$TARGET" ]; then
-    say "Already using the $TARGET look."
+    say "Already using this look."
     exit 0
 fi
 echo "$(date '+%F %T') switching $CUR -> $TARGET"
@@ -141,32 +194,59 @@ if [ ! -f "$W/originals" ] && [ "$CUR" = classic ] && [ -z "$DRY" ]; then
     record_originals
 fi
 
+deco() { kwc kwinrc org.kde.kdecoration2 "$@"; }
+
 apply_look() {
-    local k v
-    if [ "$1" = workbench ]; then
-        [ -f "$HOME/.local/share/color-schemes/Workbench31.colors" ] || run python3 "$W/build.py"
+    local k v fam
+    case "$1" in
+    workbench)
+        [ -f "$SHARE/color-schemes/Workbench31.colors" ] || run python3 "$W/build.py"
         run plasma-apply-colorscheme Workbench31
         run plasma-apply-desktoptheme Workbench
         set_icons Workbench
-        find_cursor && run plasma-apply-cursortheme "$CURSOR_THEME"
+        find_cursor "$WB_CURSOR_THEME" && run plasma-apply-cursortheme "$WB_CURSOR_THEME"
         # window frames: close on the left, zoom and depth on the right
-        kwc kwinrc org.kde.kdecoration2 library org.kde.kwin.aurorae
-        kwc kwinrc org.kde.kdecoration2 theme __aurorae__svg__Workbench31
-        kwc kwinrc org.kde.kdecoration2 ButtonsOnLeft X
-        kwc kwinrc org.kde.kdecoration2 ButtonsOnRight AI
-        kwc kwinrc org.kde.kdecoration2 BorderSizeAuto false
-        kwc kwinrc org.kde.kdecoration2 BorderSize VeryLarge
+        deco library org.kde.kwin.aurorae
+        deco theme __aurorae__svg__Workbench31
+        deco ButtonsOnLeft X
+        deco ButtonsOnRight AI
+        deco BorderSizeAuto false
+        deco BorderSize VeryLarge
+        deco CloseOnDoubleClickOnMenu --delete
         # Topaz for window titles, menus and toolbars (when the font is installed)
-        if fc-list 2>/dev/null | grep -q "$FONT_FAMILY"; then
-            kwc kdeglobals WM activeFont "$FONT"
-            kwc kdeglobals General menuFont "$FONT"
-            kwc kdeglobals General toolBarFont "$FONT"
+        if fc-list 2>/dev/null | grep -q "$WB_FONT_FAMILY"; then
+            set_fonts "$WB_FONT"
         fi
-    else
+        ;;
+    irix)
+        [ -f "$SHARE/color-schemes/IrixIndigoMagic.colors" ] || run python3 "$W/build_irix.py"
+        run plasma-apply-colorscheme IrixIndigoMagic
+        run plasma-apply-desktoptheme Irix
+        set_icons Irix
+        find_cursor Irix-Pointer && run plasma-apply-cursortheme Irix-Pointer
+        # 4Dwm frames: window-menu button on the left, minimize and maximize on the right
+        deco library org.kde.kwin.aurorae
+        deco theme __aurorae__svg__Irix4Dwm
+        if [ "$IRIX_MENU_BUTTON" = real ]; then
+            deco ButtonsOnLeft M
+            deco CloseOnDoubleClickOnMenu true
+        else
+            deco ButtonsOnLeft X
+            deco CloseOnDoubleClickOnMenu --delete
+        fi
+        deco ButtonsOnRight IA
+        deco BorderSizeAuto false
+        deco BorderSize Large       # the 8px 4Dwm border needs it (range 6-8)
+        if fam="$(first_font "$IRIX_FONT_FAMILIES")"; then
+            # 14 pixels, bold oblique, as in 4Dwm
+            set_fonts "$fam,10.5,-1,5,700,1,0,0,0,0,0,0,0,0,0,1"
+        fi
+        ;;
+    *)
         # Plasma's defaults, unless a previous look was recorded
         COLORS=BreezeLight PLASMA=default ICONS=breeze CURSOR=breeze_cursors
         for k in $DECO_KEYS; do printf -v "DECO_$k" '%s' ""; done
-        FONT_activeFont="" FONT_menuFont="" FONT_toolBarFont=""
+        for k in $FONT_KEYS; do printf -v "FONT_${k#*:}" '%s' ""; done
         [ -f "$W/originals" ] && . "$W/originals"
         run plasma-apply-colorscheme "$COLORS"
         run plasma-apply-desktoptheme "$PLASMA"
@@ -176,17 +256,28 @@ apply_look() {
             v="DECO_$k"
             restore_key kwinrc org.kde.kdecoration2 "$k" "${!v}"
         done
-        restore_key kdeglobals WM activeFont "$FONT_activeFont"
-        restore_key kdeglobals General menuFont "$FONT_menuFont"
-        restore_key kdeglobals General toolBarFont "$FONT_toolBarFont"
-    fi
+        for k in $FONT_KEYS; do
+            v="FONT_${k#*:}"
+            restore_key kdeglobals "${k%:*}" "${k#*:}" "${!v}"
+        done
+        ;;
+    esac
     run qdbus6 org.kde.KWin /KWin reconfigure
     run dbus-send --session --type=signal /KGlobalSettings \
         org.kde.KGlobalSettings.notifyChange int32:1 int32:0
 }
 
+wait_for_shell() {
+    local i
+    [ -n "$DRY" ] && return 0
+    for i in $(seq 1 40); do
+        qdbus6 org.kde.plasmashell /PlasmaShell >/dev/null 2>&1 && return 0
+        sleep 0.5
+    done
+}
+
 swap_layout() {
-    local from=$1 to=$2 f i
+    local from=$1 to=$2 f
     # whatever happens below, the panel process is started again on exit
     [ -n "$DRY" ] || trap shell_start EXIT
     # the panel process writes its files on exit, so stop it before copying
@@ -196,39 +287,44 @@ swap_layout() {
         [ -f "$CFG/$f" ] && run cp -p "$CFG/$f" "$W/layouts/$from/$f"
     done
     if [ -f "$W/layouts/$to/$APPLETS" ]; then
-        # restore the other look's panels and wallpaper, minus any global menu
+        # restore that look's panels and wallpaper, minus any global menu
         run python3 "$W/strip-global-menu.py" "$W/layouts/$to/$APPLETS" "$CFG/$APPLETS"
         [ -f "$W/layouts/$to/plasmashellrc" ] && run cp -p "$W/layouts/$to/plasmashellrc" "$CFG/plasmashellrc"
         run shell_start
-    else
-        run shell_start
-        if [ "$to" = workbench ]; then
-            # first time ever: build the screen bar and grey backdrop
-            if [ -z "$DRY" ]; then
-                for i in $(seq 1 40); do
-                    qdbus6 org.kde.plasmashell /PlasmaShell >/dev/null 2>&1 && break
-                    sleep 0.5
-                done
-            fi
-            run qdbus6 org.kde.plasmashell /PlasmaShell \
-                org.kde.PlasmaShell.evaluateScript "$(cat "$W/layout.js")"
-        fi
+        return 0
+    fi
+    # First time for this look: start from the classic panels and let the
+    # look's layout script adapt them.
+    if [ "$from" != classic ] && [ -f "$W/layouts/classic/$APPLETS" ]; then
+        run python3 "$W/strip-global-menu.py" "$W/layouts/classic/$APPLETS" "$CFG/$APPLETS"
+        [ -f "$W/layouts/classic/plasmashellrc" ] && run cp -p "$W/layouts/classic/plasmashellrc" "$CFG/plasmashellrc"
+    fi
+    run shell_start
+    if [ -f "$W/layout-$to.js" ]; then
+        wait_for_shell
+        run qdbus6 org.kde.plasmashell /PlasmaShell \
+            org.kde.PlasmaShell.evaluateScript "$(sed "s|@DIR@|$W|g" "$W/layout-$to.js")"
     fi
 }
 
+# Home and trash icons on the desktop, named the way each system names them.
 desktop_icons() {
-    local desk f; desk="$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")"
+    local desk f home trash; desk="$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")"
     [ -d "$desk" ] || return 0
-    if [ "$1" = workbench ]; then
-        if [ ! -e "$desk/Home.desktop" ]; then
-            run sh -c "printf '[Desktop Entry]\nType=Link\nName=Home\nIcon=user-home\nURL=file://%s\n' '$HOME' > '$desk/Home.desktop'; echo '$desk/Home.desktop' >> '$W/created-files'"
-        fi
-        if [ ! -e "$desk/Trashcan.desktop" ]; then
-            run sh -c "printf '[Desktop Entry]\nType=Link\nName=Trashcan\nIcon=user-trash-full\nEmptyIcon=user-trash\nURL=trash:/\n' > '$desk/Trashcan.desktop'; echo '$desk/Trashcan.desktop' >> '$W/created-files'"
-        fi
-    elif [ -f "$W/created-files" ]; then
+    if [ -f "$W/created-files" ]; then
         while read -r f; do [ -n "$f" ] && run rm -f "$f"; done < "$W/created-files"
         run rm -f "$W/created-files"
+    fi
+    case "$1" in
+        workbench) home=Home trash=Trashcan ;;
+        irix) home=home trash=dumpster ;;
+        *) return 0 ;;
+    esac
+    if [ ! -e "$desk/$home.desktop" ]; then
+        run sh -c "printf '[Desktop Entry]\nType=Link\nName=%s\nIcon=user-home\nURL=file://%s\n' '$home' '$HOME' > '$desk/$home.desktop'; echo '$desk/$home.desktop' >> '$W/created-files'"
+    fi
+    if [ ! -e "$desk/$trash.desktop" ]; then
+        run sh -c "printf '[Desktop Entry]\nType=Link\nName=%s\nIcon=user-trash-full\nEmptyIcon=user-trash\nURL=trash:/\n' '$trash' > '$desk/$trash.desktop'; echo '$desk/$trash.desktop' >> '$W/created-files'"
     fi
 }
 
@@ -236,8 +332,4 @@ apply_look "$TARGET"
 swap_layout "$CUR" "$TARGET"
 desktop_icons "$TARGET"
 [ -n "$DRY" ] || sleep 2
-if [ "$TARGET" = workbench ]; then
-    say "Workbench look is on."
-else
-    say "Classic look is on."
-fi
+say "$(look_title "$TARGET" | sed 's/ (.*//') look is on."

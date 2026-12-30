@@ -1,5 +1,6 @@
 #!/bin/bash
-# Installs the Workbench 3.1 look for KDE Plasma 6 into your home folder.
+# Installs two retro looks for KDE Plasma 6 into your home folder:
+# Amiga Workbench 3.1 and Silicon Graphics IRIX (4Dwm, Indigo Magic).
 # It does NOT change how your desktop looks: it installs the pieces and puts a
 # "Switch Look" icon on your desktop. Click that icon to switch.
 set -eu
@@ -19,21 +20,25 @@ case "$(plasmashell --version 2>/dev/null)" in
 esac
 
 if ! fc-list 2>/dev/null | grep -q "Topaz Unicode KS13"; then
-    echo "Note: the Topaz font is not installed, so titles and the screen bar will use"
-    echo "      your normal font. On Debian/Ubuntu: sudo apt install fonts-topaz-unicode"
+    echo "Note: the Topaz font is not installed, so Workbench titles and the screen bar"
+    echo "      will use your normal font. On Debian/Ubuntu: sudo apt install fonts-topaz-unicode"
     echo "      Log out and in after installing a font, then switch."
 fi
 command -v kdialog >/dev/null 2>&1 || echo "Note: kdialog is not installed; switching works but shows no notification."
 
 mkdir -p "$W"
-cp "$SRC/build.py" "$SRC/workbench-switch" "$SRC/strip-global-menu.py" "$SRC/layout.js" "$W/"
+cp "$SRC/build.py" "$SRC/build_irix.py" "$SRC/workbench-switch" "$SRC/strip-global-menu.py" \
+   "$SRC/layout-workbench.js" "$SRC/layout-irix.js" "$W/"
+rm -f "$W/layout.js"            # its name in version 1
 chmod +x "$W/workbench-switch" "$W/strip-global-menu.py"
 
 python3 "$W/build.py"
+python3 "$W/build_irix.py"
+rm -rf "$W/__pycache__"
 "$W/workbench-switch" --record-originals
 
 launcher() {
-    printf '[Desktop Entry]\nType=Application\nName=Switch Look\nComment=Switch between the Workbench look and the classic look\nExec=%s/workbench-switch\nIcon=preferences-desktop-theme\nTerminal=false\n' "$W" > "$1"
+    printf '[Desktop Entry]\nType=Application\nName=Switch Look\nComment=Switch between the Workbench, IRIX and classic looks\nExec=%s/workbench-switch\nIcon=preferences-desktop-theme\nTerminal=false\n' "$W" > "$1"
     chmod +x "$1"
 }
 mkdir -p "$HOME/.local/share/applications"
@@ -45,4 +50,4 @@ fi
 
 echo
 echo "Installed. Click \"Switch Look\" on your desktop (or in the application menu)"
-echo "to switch to the Workbench look, and click it again to switch back."
+echo "and pick a look: Amiga Workbench, Silicon Graphics IRIX, or your own."
